@@ -1,0 +1,12 @@
+{
+  "train_facts": 100,
+  "heldout_facts": 18,
+  "cells": {
+    "train_orig": "训练事实 × 原题（记忆）",
+    "train_para": "训练事实 × 换问法（是否真理解）",
+    "held_orig": "未训练事实 × 原题（泛化）",
+    "held_para": "未训练事实 × 换问法（泛化上限）"
+  },
+  "train_records": 100,
+  "eval_records": 236
+}
