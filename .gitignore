@@ -1,0 +1,12 @@
+# 大文件与二进制，不进仓库
+data/bank_reports/*.pdf
+index/inverted.pkl
+data/chunks/chunks.jsonl
+data/chunks/chunks_clean.jsonl
+data/chunks/tables.jsonl
+*.pyc
+__pycache__/
+.env
+*.log
+docs/_shot.html
+docs/_check.png
