@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>银行业 2024 年报知识库问答 · 方向 A</title>
+<style>
+:root{
+  --bg:#f4f2ee; --card:#fbfaf7; --ink:#2f3437; --muted:#7a8287;
+  --line:#e4e0d8; --accent:#8a6f5c; --accent2:#6b7f73; --chip:#efeae2;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;line-height:1.7}
+.wrap{max-width:1080px;margin:0 auto;padding:34px 22px 80px}
+header{display:flex;justify-content:space-between;align-items:flex-end;
+  border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:26px}
+h1{font-size:24px;margin:0 0 6px;letter-spacing:.5px}
+.sub{color:var(--muted);font-size:13px}
+.badge{background:var(--accent);color:#fff;font-size:12px;padding:4px 12px;border-radius:20px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:22px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;
+  padding:10px 16px;min-width:120px}
+.stat b{display:block;font-size:20px;color:var(--accent)}
+.stat span{font-size:12px;color:var(--muted)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-bottom:18px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+input[type=text]{flex:1;min-width:260px;padding:12px 14px;font-size:15px;
+  border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);outline:none}
+input[type=text]:focus{border-color:var(--accent)}
+button{background:var(--accent);color:#fff;border:0;border-radius:9px;
+  padding:12px 20px;font-size:14px;cursor:pointer}
+button:hover{opacity:.9}
+select{padding:11px 12px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font-size:13px}
+label.chk{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer}
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
+.step{background:var(--chip);border:1px solid var(--line);border-radius:20px;
+  padding:6px 13px;font-size:12px;color:var(--muted);transition:.3s}
+.step.on{background:var(--accent2);color:#fff;border-color:var(--accent2)}
+.ans{white-space:pre-wrap;font-size:15px;line-height:1.9}
+.ans .cite{display:inline-block;background:#e8efe9;color:#3d6b50;border-radius:5px;
+  padding:0 6px;margin:0 2px;font-size:12px;cursor:pointer;font-weight:600}
+.ans .cite:hover{background:var(--accent2);color:#fff}
+.sec-title{font-size:13px;color:var(--muted);letter-spacing:1px;margin:0 0 12px;text-transform:uppercase}
+.hits{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.hit{background:#fff;border:1px solid var(--line);border-radius:9px;padding:11px 13px;cursor:pointer;transition:.2s}
+.hit:hover{border-color:var(--accent)}
+.hit .meta{font-size:11px;color:var(--accent);font-weight:600;margin-bottom:5px}
+.hit .txt{font-size:12px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.overlay{position:fixed;inset:0;background:rgba(30,34,36,.5);display:none;align-items:center;justify-content:center;z-index:9}
+.overlay.show{display:flex}
+.modal{background:var(--card);border-radius:14px;max-width:680px;width:92%;max-height:80vh;overflow:auto;padding:24px 26px}
+.modal h3{margin:0 0 6px;font-size:16px}
+.modal .m-meta{font-size:12px;color:var(--muted);margin-bottom:14px}
+.modal .m-text{white-space:pre-wrap;font-size:14px;line-height:1.85}
+.close{float:right;background:var(--chip);color:var(--ink);padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px}
+.empty{color:var(--muted);font-size:14px}
+.foot{font-size:12px;color:var(--muted);text-align:center;margin-top:30px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>银行业 2024 年报知识库问答</h1>
+      <div class="sub">学会使用大模型 · 第三课作业三 · 方向 A：拆碎了 RAG（向量 + BM25 双通道 · 带出处回答）</div>
+    </div>
+    <span class="badge">方向 A</span>
+  </header>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="box">
+    <div class="row">
+      <input type="text" id="q" placeholder="例如：工商银行2024年末不良贷款率是多少？" value="工商银行2024年末不良贷款率是多少，较上年末变化多少？">
+      <select id="mode">
+        <option value="hybrid" selected>混合（向量+BM25）</option>
+        <option value="vector">仅向量</option>
+        <option value="bm25">仅 BM25</option>
+      </select>
+      <label class="chk"><input type="checkbox" id="refine"> LLM 精炼问题</label>
+      <button id="go">提问 →</button>
+    </div>
+    <div class="steps" id="steps">
+      <div class="step" data-s="1">① 问题向量化</div>
+      <div class="step" data-s="2">② 检索空间匹配</div>
+      <div class="step" data-s="3">③ 召回 top-k 块</div>
+      <div class="step" data-s="4">④ 生成带出处回答</div>
+    </div>
+  </div>
+
+  <div class="box" id="ansBox">
+    <p class="sec-title">回答（点击 [编号] 回到原文）</p>
+    <div class="ans empty" id="ans">点上方「提问」，系统会检索年报原文并给出带出处的回答。</div>
+  </div>
+
+  <div class="box" id="hitsBox" style="display:none">
+    <p class="sec-title">召回的原文块（8 块）</p>
+    <div class="hits" id="hits"></div>
+  </div>
+
+  <div class="foot">语料：11 家 A 股上市银行 2024 年度报告全文 · 800 字/块、重合 120 字、句末收尾 · 回答模型 DeepSeek · 密钥不落盘</div>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="modal" id="modal"></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let HITS = [];
+
+fetch('/api/stats').then(r=>r.json()).then(d=>{
+  $('#stats').innerHTML = `
+    <div class="stat"><b>${d.docs.toLocaleString()}</b><span>文本块</span></div>
+    <div class="stat"><b>${d.companies.length}</b><span>上市银行</span></div>
+    <div class="stat"><b>${d.tokens.toLocaleString()}</b><span>索引词项</span></div>
+    <div class="stat"><b>2</b><span>检索通道</span></div>`;
+});
+
+function stepAnim(){
+  const els=[...document.querySelectorAll('.step')];
+  els.forEach(e=>e.classList.remove('on'));
+  let i=0;
+  const t=setInterval(()=>{
+    if(i>=els.length){clearInterval(t);return;}
+    els[i].classList.add('on'); i++;
+  },260);
+}
+
+function fmtCite(s){
+  return s.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')
+          .replace(/\[(\d+)\]/g,(m,n)=>`<span class="cite" data-n="${n}">[${n}]</span>`);
+}
+
+function showHit(n){
+  const h=HITS.find(x=>x.idx==n);
+  if(!h) return;
+  $('#modal').innerHTML = `<span class="close" id="mc">关闭</span>
+    <h3>[${h.idx}] ${h.company} · ${h.section||'正文'}</h3>
+    <div class="m-meta">第 ${h.page} 页 ｜ 块号 ${h.chunk_id} ｜ 来源 ${h.source_pdf} ｜ 融合分 ${h.score}</div>
+    <div class="m-text">${h.text.replace(/</g,'&lt;')}</div>`;
+  $('#overlay').classList.add('show');
+  $('#mc').onclick=()=>$('#overlay').classList.remove('show');
+}
+$('#overlay').onclick=e=>{if(e.target.id==='overlay')$('#overlay').classList.remove('show');};
+
+function ask(){
+  const q=$('#q').value.trim();
+  if(!q) return;
+  stepAnim();
+  $('#ans').className='ans empty'; $('#ans').textContent='检索中…';
+  $('#go').disabled=true;
+  fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({question:q,mode:$('#mode').value,refine:$('#refine').checked,topk:8})})
+  .then(r=>r.json()).then(d=>{
+    HITS=d.hits||[];
+    $('#ans').className='ans';
+    $('#ans').innerHTML=fmtCite((d.answer||'error').replace(/</g,'&lt;'));
+    $('#ans').querySelectorAll('.cite').forEach(c=>c.onclick=()=>showHit(c.dataset.n));
+    $('#hitsBox').style.display='block';
+    $('#hits').innerHTML=HITS.map(h=>`<div class="hit" data-n="${h.idx}">
+      <div class="meta">[${h.idx}] ${h.company} · 第${h.page}页 · ${h.chunk_id}</div>
+      <div class="txt">${h.text.replace(/</g,'&lt;')}</div></div>`).join('');
+    $('#hits').querySelectorAll('.hit').forEach(e=>e.onclick=()=>showHit(e.dataset.n));
+  }).catch(e=>{$('#ans').textContent='请求失败：'+e;})
+  .finally(()=>{$('#go').disabled=false;});
+}
+$('#go').onclick=ask;
+$('#q').onkeydown=e=>{if(e.key==='Enter')ask();};
+</script>
+</body>
+</html>
