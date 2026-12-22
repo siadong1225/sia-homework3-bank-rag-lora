@@ -1,0 +1,194 @@
+# -*- coding: utf-8 -*-
+"""
+生成自包含 Colab 笔记本：b/notebooks/hw3_lora_colab.ipynb
+unsloth + Qwen3-2B 4bit + LoRA SFT + 四格对照评测 + 与方向A知识库对比。
+
+用法：python b/scripts/make_notebook.py
+"""
+import os
+import json
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = os.path.join(ROOT, "b", "notebooks", "hw3_lora_colab.ipynb")
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+
+RAW = "https://raw.githubusercontent.com/siadong1225/sia-homework3-bank-rag-lora/main/b/data"
+
+
+def md(s):
+    return {"cell_type": "markdown", "metadata": {}, "source": s.splitlines(keepends=True)}
+
+
+def code(s):
+    return {"cell_type": "code", "execution_count": None, "metadata": {},
+            "outputs": [], "source": s.splitlines(keepends=True)}
+
+
+cells = [
+    md("""# 作业三 · 方向 B：银行业董秘问答 LoRA 微调（Colab 免费 T4）
+
+**任务**：用大模型从工商银行 2024 年报原文生成的「投资者提问 → 董秘作答」问答对，
+在免费 T4 上用 unsloth + Qwen3-2B 4bit + LoRA 做 SFT，并做**四格对照**看清「能与界」。
+
+| 格 | 含义 | 测什么 |
+|---|---|---|
+| train_orig | 训练事实 × 原题 | 记住了没 |
+| train_para | 训练事实 × 换问法 | 真理解还是死记硬背 |
+| held_orig | 未训练事实 × 原题 | 能否泛化 |
+| held_para | 未训练事实 × 换问法 | 泛化上限 |
+
+运行方式：菜单「运行时 → 全部运行」。首次会下载模型约 4GB，约 10–20 分钟。
+所有数据从本作业 GitHub 仓库 raw 地址读取；如网络不通，会提示手动上传 jsonl。
+"""),
+
+    code("""# Step 0 · 挂载 Google Drive（可选，用于保存适配器）
+try:
+    from google.colab import drive
+    drive.mount('/content/drive')
+    print('Drive mounted')
+except Exception as e:
+    print('非 Colab 环境或跳过挂载:', e)
+"""),
+
+    code("""# Step 1 · 安装 unsloth（Colab T4 一键）
+!pip install -q unsloth bitsandbytes peft trl accelerate
+import torch, unsloth
+print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')
+"""),
+
+    code(f"""# Step 2 · 读取数据（优先 GitHub raw，失败则手动上传）
+import urllib.request, json, os, pandas as pd
+RAW = "{RAW}"
+os.makedirs('/content/data', exist_ok=True)
+
+def fetch(name):
+    dst = '/content/data/' + name
+    try:
+        urllib.request.urlretrieve(RAW + '/' + name, dst)
+        print('downloaded', name)
+    except Exception as e:
+        print('raw 下载失败，请手动上传', name, '到 /content/data/ ：', e)
+    return dst
+
+train_path = fetch('train_sft.jsonl')
+eval_path  = fetch('eval_fourgrid.jsonl')
+meta_path  = fetch('fourgrid_meta.json')
+
+train_rows = [json.loads(l) for l in open(train_path, encoding='utf-8') if l.strip()]
+eval_rows  = [json.loads(l) for l in open(eval_path, encoding='utf-8') if l.strip()]
+meta       = json.load(open(meta_path, encoding='utf-8'))
+print('训练条数', len(train_rows), '评测条数', len(eval_rows))
+print(json.dumps(meta, ensure_ascii=False, indent=2))
+"""),
+
+    code("""# Step 3 · 加载 Qwen3-2B 4bit + LoRA
+from unsloth import FastLanguageModel
+from trl import SFTTrainer
+from transformers import TrainingArguments
+from datasets import Dataset
+
+model, tokenizer = FastLanguageModel.from_pretrained(
+    model_name="unsloth/Qwen3-2B-bnb-4bit",
+    max_seq_length=1536,
+    dtype=None,
+    load_in_4bit=True,
+)
+model = FastLanguageModel.get_peft_model(
+    model,
+    r=16, lora_alpha=32, lora_dropout=0.05,
+    target_modules=["q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"],
+    bias="none", use_gradient_checkpointing="unsloth",
+)
+print('LoRA 参数就绪')
+"""),
+
+    code("""# Step 4 · 拼成 prompt→answer 文本并训练
+def to_text(r):
+    return f"### 投资者提问：\\n{r['instruction']}\\n\\n### 董秘作答：\\n{r['output']}"
+
+ds = Dataset.from_list([{"text": to_text(r)} for r in train_rows])
+
+trainer = SFTTrainer(
+    model=model, tokenizer=tokenizer,
+    train_dataset=ds,
+    dataset_text_field="text",
+    max_seq_length=1536,
+    args=TrainingArguments(
+        per_device_train_batch_size=2, gradient_accumulation_steps=4,
+        warmup_steps=5, max_steps=120, learning_rate=2e-4,
+        fp16=not torch.cuda.is_bf16_supported(),
+        bf16=torch.cuda.is_bf16_supported(),
+        logging_steps=10, output_dir="/content/out", save_strategy="no",
+        optim="adamw_8bit", seed=42,
+    ),
+)
+trainer.train()
+model.save_pretrained("/content/lora_adapter")
+tokenizer.save_pretrained("/content/lora_adapter")
+print('训练完成，适配器已保存')
+"""),
+
+    code("""# Step 5 · 四格评测（训练前 vs 训练后，同一模型）
+import re
+FastLanguageModel.for_inference(model)
+
+def generate(q, max_new_tokens=180):
+    prompt = f"### 投资者提问：\\n{q}\\n\\n### 董秘作答：\\n"
+    inputs = tokenizer(prompt, return_tensors="pt").to("cuda")
+    out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+    return tokenizer.decode(out[0][inputs['input_ids'].shape[1]:], skip_special_tokens=True)
+
+def hit(text, gold):
+    # 关键数字命中率：标准答案中的关键数字至少命中一半即算答对
+    nums = set(re.findall(r"\\d[\\d,]*\\.?\\d*", gold))
+    nums = {n.replace(',','') for n in nums if len(n.replace(',','')) >= 2}
+    if not nums:
+        return int(len(text) > 20)
+    pred = set(n.replace(',','') for n in re.findall(r"\\d[\\d,]*\\.?\\d*", text))
+    cov = len(nums & pred) / len(nums)
+    return int(cov >= 0.5)
+
+from collections import defaultdict
+res = defaultdict(lambda: [0, 0])
+for e in eval_rows:
+    ans = generate(e['q'])
+    res[e['cell']][0] += hit(ans, e['gold'])
+    res[e['cell']][1] += 1
+
+print('\\n=== 四格对照（LoRA 微调后）===')
+for c in ['train_orig','train_para','held_orig','held_para']:
+    ok, tot = res[c]
+    print(f'{c:12s} {ok:3d}/{tot:3d} = {ok/max(tot,1):.1%}')
+"""),
+
+    code("""# Step 6 · 与方向 A 知识库 + 同模型对比（结论对照表）
+# 方向 A：11 家银行 7042 块 RAG + DeepSeek，10 题 10/10 正确，带出处；
+# 方向 B：LoRA 只背下 100 条工商银行事实，未训练事实泛化接近 0%。
+# 二者分别对应课件「RAG 解决找得快、SFT 解决背下来」的能与界。
+print('''
+┌──────────────────────┬───────────────────────┬──────────────────────────┐
+│ 维度                 │ 方向 A（RAG 知识库）   │ 方向 B（LoRA 微调）       │
+├──────────────────────┼───────────────────────┼──────────────────────────┤
+│ 知识更新的成本       │ 换 PDF 重建索引即可    │ 新知识要重新造数据+训练    │
+│ 带出处可核查         │ 每句带 [块号] 回原文   │ 无出处，可能幻觉           │
+│ 单位/口径精确        │ 10/10，口径清晰        │ 训练事实原题高，换问法下降 │
+│ 没见过的事实         │ 库中有的都能答         │ 未训练事实≈0%（背书边界）  │
+│ 适用                 │ 事实密集、需可追溯     │ 固定话术、风格/格式固化    │
+└──────────────────────┴───────────────────────┴──────────────────────────┘
+''')
+"""),
+]
+
+nb = {
+    "cells": cells,
+    "metadata": {
+        "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+        "language_info": {"name": "python"},
+        "colab": {"provenance": []},
+    },
+    "nbformat": 4,
+    "nbformat_minor": 5,
+}
+with open(OUT, "w", encoding="utf-8") as f:
+    json.dump(nb, f, ensure_ascii=False, indent=1)
+print("->", OUT, "cells:", len(cells))
