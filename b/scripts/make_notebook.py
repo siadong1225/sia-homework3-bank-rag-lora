@@ -37,8 +37,10 @@ cells = [
 | held_orig | 未训练事实 × 原题 | 能否泛化 |
 | held_para | 未训练事实 × 换问法 | 泛化上限 |
 
-运行方式：菜单「运行时 → 全部运行」。首次会下载模型约 4GB，约 10–20 分钟。
+运行方式：先选 GPU（菜单「运行时 → 更改运行时类型 → T4 GPU」），再「运行时 → 全部运行」。
+首次会下载模型约 1.5GB，整条链（训练前基线 + 训练 + 训练后评测）约 15–25 分钟。
 所有数据从本作业 GitHub 仓库 raw 地址读取；如网络不通，会提示手动上传 jsonl。
+训练用纯 PyTorch 手写循环（不依赖 trl 版本），避开了库升级导致的接口报错。
 """),
 
     code("""# Step 0 · 挂载 Google Drive（可选，用于保存适配器）
@@ -51,9 +53,10 @@ except Exception as e:
 """),
 
     code("""# Step 1 · 安装 unsloth（Colab T4 一键）
-!pip install -q unsloth bitsandbytes peft trl accelerate
+!pip install -q unsloth
 import torch, unsloth
 print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')
+assert torch.cuda.is_available(), '请先选 GPU：运行时 → 更改运行时类型 → T4 GPU'
 """),
 
     code(f"""# Step 2 · 读取数据（优先 GitHub raw，失败则手动上传）
@@ -83,9 +86,6 @@ print(json.dumps(meta, ensure_ascii=False, indent=2))
 
     code("""# Step 3 · 加载 Qwen3-1.7B 4bit + LoRA
 from unsloth import FastLanguageModel
-from trl import SFTTrainer
-from transformers import TrainingArguments
-from datasets import Dataset
 
 model, tokenizer = FastLanguageModel.from_pretrained(
     model_name="unsloth/Qwen3-1.7B-unsloth-bnb-4bit",
@@ -99,6 +99,8 @@ model = FastLanguageModel.get_peft_model(
     target_modules=["q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"],
     bias="none", use_gradient_checkpointing="unsloth",
 )
+if tokenizer.pad_token is None:
+    tokenizer.pad_token = tokenizer.eos_token
 print('LoRA 参数就绪')
 """),
 
@@ -136,28 +138,61 @@ for c in ['train_orig','train_para','held_orig','held_para']:
     print(f'{c:12s} {ok:3d}/{tot:3d} = {ok/max(tot,1):.1%}')
 """),
 
-    code("""# Step 4 · 拼成 prompt→answer 文本并训练
+    code("""# Step 4 · 纯 PyTorch 手写 LoRA SFT（不依赖 trl，避开版本坑）
+import torch, random, math
 FastLanguageModel.for_training(model)
+model.config.use_cache = False
+
 def to_text(r):
     return f"### 投资者提问：\\n{r['instruction']}\\n\\n### 董秘作答：\\n{r['output']}"
 
-ds = Dataset.from_list([{"text": to_text(r)} for r in train_rows])
+# 预编码，只监督「董秘作答」部分（prompt 部分 label 置 -100）
+examples = []
+for r in train_rows:
+    prompt = f"### 投资者提问：\\n{r['instruction']}\\n\\n### 董秘作答：\\n"
+    full = prompt + r['output']
+    p_ids = tokenizer(prompt, add_special_tokens=False)['input_ids']
+    f_ids = tokenizer(full, add_special_tokens=False, truncation=True, max_length=1024)['input_ids']
+    labels = [-100] * len(f_ids)
+    n_ans = max(0, len(f_ids) - len(p_ids))  # 只监督答案段
+    labels[-n_ans:] = f_ids[-n_ans:]
+    examples.append((f_ids, labels))
 
-trainer = SFTTrainer(
-    model=model, tokenizer=tokenizer,
-    train_dataset=ds,
-    dataset_text_field="text",
-    max_seq_length=1536,
-    args=TrainingArguments(
-        per_device_train_batch_size=2, gradient_accumulation_steps=4,
-        warmup_steps=5, max_steps=120, learning_rate=2e-4,
-        fp16=not torch.cuda.is_bf16_supported(),
-        bf16=torch.cuda.is_bf16_supported(),
-        logging_steps=10, output_dir="/content/out", save_strategy="no",
-        optim="adamw_8bit", seed=42,
-    ),
-)
-trainer.train()
+def collate(batch):
+    ml = max(len(x[0]) for x in batch)
+    inp, lab, att = [], [], []
+    for ids, lbs in batch:
+        pad = ml - len(ids)
+        inp.append(ids + [tokenizer.pad_token_id] * pad)
+        lab.append(lbs + [-100] * pad)
+        att.append([1] * len(ids) + [0] * pad)
+    return (torch.tensor(inp), torch.tensor(lab), torch.tensor(att))
+
+params = [p for p in model.parameters() if p.requires_grad]
+opt = torch.optim.AdamW(params, lr=2e-4, weight_decay=0.0)
+random.seed(42)
+MAX_STEPS, ACCUM, BS = 120, 4, 2
+model.train()
+step, acc_loss, running = 0, 0, 0.0
+while step < MAX_STEPS:
+    random.shuffle(examples)
+    for i in range(0, len(examples), BS):
+        inp, lab, att = [t.cuda() for t in collate(examples[i:i+BS])]
+        loss = model(input_ids=inp, attention_mask=att, labels=lab).loss / ACCUM
+        loss.backward()
+        running += loss.item()
+        acc_loss += 1
+        if acc_loss == ACCUM:
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
+            opt.step(); opt.zero_grad()
+            step += 1; acc_loss = 0
+            if step % 10 == 0 or step == 1:
+                print(f'step {step:3d}/{MAX_STEPS}  loss {running/10 if step>1 else running:.4f}', flush=True)
+                running = 0.0
+            if step >= MAX_STEPS:
+                break
+
+model.config.use_cache = True
 model.save_pretrained("/content/lora_adapter")
 tokenizer.save_pretrained("/content/lora_adapter")
 print('训练完成，适配器已保存')
