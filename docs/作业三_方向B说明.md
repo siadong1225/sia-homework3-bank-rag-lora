@@ -26,7 +26,7 @@
 
 1. 安装 `unsloth / bitsandbytes / peft / trl`；
 2. 从本仓库 raw 地址读取 `train_sft.jsonl`、`eval_fourgrid.jsonl`、`fourgrid_meta.json`；
-3. `unsloth/Qwen3-2B-bnb-4bit` + LoRA（r=16, alpha=32, 4bit）SFT 训练 120 步；
+3. `unsloth/Qwen3-1.7B-unsloth-bnb-4bit` + LoRA（r=16, alpha=32, 4bit）SFT 训练 120 步；
 4. 生成式跑完 236 条四格评测，输出四格命中率；
 5. 打印与方向 A 的对照结论表。
 
