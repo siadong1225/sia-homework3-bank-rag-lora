@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 生成自包含 Colab 笔记本：b/notebooks/hw3_lora_colab.ipynb
-unsloth + Qwen3-2B 4bit + LoRA SFT + 四格对照评测 + 与方向A知识库对比。
+unsloth + Qwen3-1.7B 4bit + LoRA SFT + 四格对照评测 + 与方向A知识库对比。
 
 用法：python b/scripts/make_notebook.py
 """
@@ -28,7 +28,7 @@ cells = [
     md("""# 作业三 · 方向 B：银行业董秘问答 LoRA 微调（Colab 免费 T4）
 
 **任务**：用大模型从工商银行 2024 年报原文生成的「投资者提问 → 董秘作答」问答对，
-在免费 T4 上用 unsloth + Qwen3-2B 4bit + LoRA 做 SFT，并做**四格对照**看清「能与界」。
+在免费 T4 上用 unsloth + Qwen3-1.7B 4bit + LoRA 做 SFT，并做**四格对照**看清「能与界」。
 
 | 格 | 含义 | 测什么 |
 |---|---|---|
@@ -81,14 +81,14 @@ print('训练条数', len(train_rows), '评测条数', len(eval_rows))
 print(json.dumps(meta, ensure_ascii=False, indent=2))
 """),
 
-    code("""# Step 3 · 加载 Qwen3-2B 4bit + LoRA
+    code("""# Step 3 · 加载 Qwen3-1.7B 4bit + LoRA
 from unsloth import FastLanguageModel
 from trl import SFTTrainer
 from transformers import TrainingArguments
 from datasets import Dataset
 
 model, tokenizer = FastLanguageModel.from_pretrained(
-    model_name="unsloth/Qwen3-2B-bnb-4bit",
+    model_name="unsloth/Qwen3-1.7B-unsloth-bnb-4bit",
     max_seq_length=1536,
     dtype=None,
     load_in_4bit=True,
@@ -102,7 +102,42 @@ model = FastLanguageModel.get_peft_model(
 print('LoRA 参数就绪')
 """),
 
+    code("""# Step 3b · 训练前基线（LoRA 零初始化 ≈ 原始模型）四格评测
+import re
+from collections import defaultdict
+FastLanguageModel.for_inference(model)
+
+def generate(q, max_new_tokens=180):
+    prompt = f"### 投资者提问：\\n{q}\\n\\n### 董秘作答：\\n"
+    inputs = tokenizer(prompt, return_tensors="pt").to("cuda")
+    out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+    return tokenizer.decode(out[0][inputs['input_ids'].shape[1]:], skip_special_tokens=True)
+
+def hit(text, gold):
+    # 关键数字命中率：标准答案中的关键数字至少命中一半即算答对
+    nums = set(re.findall(r"\\d[\\d,]*\\.?\\d*", gold))
+    nums = {n.replace(',','') for n in nums if len(n.replace(',','')) >= 2}
+    if not nums:
+        return int(len(text) > 20)
+    pred = set(n.replace(',','') for n in re.findall(r"\\d[\\d,]*\\.?\\d*", text))
+    return int(len(nums & pred) / len(nums) >= 0.5)
+
+def run_eval(rows):
+    res = defaultdict(lambda: [0, 0])
+    for e in rows:
+        res[e['cell']][0] += hit(generate(e['q']), e['gold'])
+        res[e['cell']][1] += 1
+    return res
+
+res_base = run_eval(eval_rows)
+print('=== 四格对照（训练前 / 原始模型）===')
+for c in ['train_orig','train_para','held_orig','held_para']:
+    ok, tot = res_base[c]
+    print(f'{c:12s} {ok:3d}/{tot:3d} = {ok/max(tot,1):.1%}')
+"""),
+
     code("""# Step 4 · 拼成 prompt→answer 文本并训练
+FastLanguageModel.for_training(model)
 def to_text(r):
     return f"### 投资者提问：\\n{r['instruction']}\\n\\n### 董秘作答：\\n{r['output']}"
 
@@ -128,37 +163,16 @@ tokenizer.save_pretrained("/content/lora_adapter")
 print('训练完成，适配器已保存')
 """),
 
-    code("""# Step 5 · 四格评测（训练前 vs 训练后，同一模型）
-import re
+    code("""# Step 5 · 四格评测（训练后，与 Step 3b 训练前基线对照）
 FastLanguageModel.for_inference(model)
+res_lora = run_eval(eval_rows)
 
-def generate(q, max_new_tokens=180):
-    prompt = f"### 投资者提问：\\n{q}\\n\\n### 董秘作答：\\n"
-    inputs = tokenizer(prompt, return_tensors="pt").to("cuda")
-    out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
-    return tokenizer.decode(out[0][inputs['input_ids'].shape[1]:], skip_special_tokens=True)
-
-def hit(text, gold):
-    # 关键数字命中率：标准答案中的关键数字至少命中一半即算答对
-    nums = set(re.findall(r"\\d[\\d,]*\\.?\\d*", gold))
-    nums = {n.replace(',','') for n in nums if len(n.replace(',','')) >= 2}
-    if not nums:
-        return int(len(text) > 20)
-    pred = set(n.replace(',','') for n in re.findall(r"\\d[\\d,]*\\.?\\d*", text))
-    cov = len(nums & pred) / len(nums)
-    return int(cov >= 0.5)
-
-from collections import defaultdict
-res = defaultdict(lambda: [0, 0])
-for e in eval_rows:
-    ans = generate(e['q'])
-    res[e['cell']][0] += hit(ans, e['gold'])
-    res[e['cell']][1] += 1
-
-print('\\n=== 四格对照（LoRA 微调后）===')
+print('\\n=== 四格对照（训练前 vs 训练后，同一模型）===')
+print(f'{"格":12s} {"训练前":>12s} {"训练后":>12s}')
 for c in ['train_orig','train_para','held_orig','held_para']:
-    ok, tot = res[c]
-    print(f'{c:12s} {ok:3d}/{tot:3d} = {ok/max(tot,1):.1%}')
+    b_ok, tot = res_base[c]
+    l_ok, _    = res_lora[c]
+    print(f'{c:12s} {b_ok:4d}/{tot:<3d}={b_ok/max(tot,1):5.1%} {l_ok:4d}/{tot:<3d}={l_ok/max(tot,1):5.1%}')
 """),
 
     code("""# Step 6 · 与方向 A 知识库 + 同模型对比（结论对照表）
