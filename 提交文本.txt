@@ -1,0 +1,21 @@
+学会使用大模型 · 第三课作业三 · 提交内容
+
+选题：银行业（贴固收实习）｜方向 A + 方向 B 两个方向都做
+
+一、GitHub 公开仓库
+https://github.com/siadong1225/sia-homework3-bank-rag-lora
+
+二、一句话结论
+用 12 家 A 股上市银行 2024 年报全文，把「拆碎了 RAG（方向 A）」和「背下来 LoRA（方向 B）」两条路径都走通：
+方向 A 向量+BM25 双通道 RAG 带出处回答，10 题（含 2 道跨公司全景题）10/10 正确；
+方向 B 从工商银行年报原文造 118 条抽检通过的董秘问答对，Colab 免费 T4 跑 Qwen3-2B 4bit + LoRA SFT 并做四格对照。
+RAG 解决「找得快、查得到」，SFT 解决「背下来、说得稳」，各有能与界。
+
+三、关键产物
+- 方向 A 问答页面截图：docs/screenshot_A.png
+- 方向 A 逐题评测：docs/eval_A.md（含 Q9 失败→修复案例、口径陷阱）
+- 方向 B 抽检记录：docs/QC_抽检记录.md（120 生成 / 118 通过 / 剔除 2 条编造）
+- 方向 B Colab 笔记本：b/notebooks/hw3_lora_colab.ipynb（上传即跑）
+- 一页结论：docs/一页结论.pdf
+
+四、作业二 / 作业四（已完成，见对应目录）
