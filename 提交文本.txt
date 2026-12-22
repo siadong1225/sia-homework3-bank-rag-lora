@@ -8,7 +8,7 @@ https://github.com/siadong1225/sia-homework3-bank-rag-lora
 二、一句话结论
 用 12 家 A 股上市银行 2024 年报全文，把「拆碎了 RAG（方向 A）」和「背下来 LoRA（方向 B）」两条路径都走通：
 方向 A 向量+BM25 双通道 RAG 带出处回答，10 题（含 2 道跨公司全景题）10/10 正确；
-方向 B 从工商银行年报原文造 118 条抽检通过的董秘问答对，Colab 免费 T4 跑 Qwen3-2B 4bit + LoRA SFT 并做四格对照。
+方向 B 从工商银行年报原文造 118 条抽检通过的董秘问答对，Colab 免费 T4 跑 Qwen3-1.7B 4bit + LoRA SFT 并做四格对照。
 RAG 解决「找得快、查得到」，SFT 解决「背下来、说得稳」，各有能与界。
 
 三、关键产物
